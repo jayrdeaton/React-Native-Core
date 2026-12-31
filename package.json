@@ -1,6 +1,6 @@
 {
   "name": "@rific/core",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Shared utilities for @rific packages and the apps that use them: settings as Context or Redux, optional peer modules, Keep Awake, a safe back, Android's back button, touch and size checks that hold up on the web, and small helpers",
   "keywords": [
     "react-native",
