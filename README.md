@@ -1,7 +1,7 @@
 # @rific/core
 
-Required foundation for `@rific/*` packages: a home for cross-cutting utilities every
-`@rific`-consuming app can use directly.
+Shared utilities for `@rific` packages and the apps that use them. Several `@rific` packages are built on
+it, and an app can use every piece directly.
 
 **[Live demo](https://rific.jaydeaton.com/demos/core)**
 
@@ -17,6 +17,12 @@ Required foundation for `@rific/*` packages: a home for cross-cutting utilities 
 - Keep Awake (`KeepAwakeProvider`, `useKeepAwake`, `useKeepAwakeSettings`, `keepAwakeReducer`): an
   opt-in, persisted "keep the screen on" setting plus the hook that honors it, with `expo-keep-awake`
   injected by the app so this package never imports it.
+- `useIsTouchPrimaryDevice`: whether this is a touch device (a phone or tablet, in its browser too) or a
+  computer. `setTouchPrimaryDevice` lets a package with native code correct it for an iOS app on a Mac.
+- `useSettledWindowDimensions` and `useSettledLayout`: window and container sizes that hold up on the web,
+  where the first reading can be wrong or never come.
+- `useBackButton`: Android's back button or gesture, handled while a component is up.
+- Small helpers: `clamp`, `commaString`, `isRecord` and `errorMiddleware`.
 
 ## Why this exists
 
@@ -231,6 +237,115 @@ useKeepAwake('map', { active: recording })
 Unlike `createModuleConfig`, the module is held in React Context (like `@rific/auto-paper`'s
 `expoBlur`), because a settings UI reads it to decide whether to show the toggle at all.
 
+## `useIsTouchPrimaryDevice` - touch, or a computer
+
+```tsx
+import { useIsTouchPrimaryDevice } from '@rific/core'
+
+const isTouch = useIsTouchPrimaryDevice()
+```
+
+- **On the web,** `true` for a phone's or tablet's browser: a touch screen without a mouse or trackpad as its
+  primary pointer. Any other browser is a computer, however thin its window. It follows a mouse or trackpad
+  being attached or taken away.
+- **On native,** `true`, except in an iOS app running on a Mac, and only once something has said so. This package
+  has no native code and can't tell a Mac from an iPad, so a package that can calls
+  `setTouchPrimaryDevice(false)`, and every component reading the hook follows it.
+- It's a best guess at "no keyboard here", which no web API reports. Keep both ways in working and use it to
+  decide which to show first.
+
+```ts
+import { setTouchPrimaryDevice } from '@rific/core'
+
+if (MyNativeModule.isMac) setTouchPrimaryDevice(false)
+```
+
+`setTouchPrimaryDevice(isTouchPrimary)` does nothing on the web, which finds out for itself.
+
+## `useSettledWindowDimensions`, `useSettledLayout` - sizes that settle on the web
+
+Through Expo Router's web output, react-native-web's `useWindowDimensions()` can report a wrong or zero size at
+first, and a container's `onLayout` can never fire on the first mount, so whatever is sized from them stays blank
+until something forces a real browser resize. Both hooks correct the first reading. Native has no such race, so
+there they're the plain versions.
+
+```tsx
+import { useSettledLayout, useSettledWindowDimensions } from '@rific/core'
+
+const { width, height } = useSettledWindowDimensions()
+
+const { ref, onLayout, size } = useSettledLayout()
+return (
+  <View ref={ref} onLayout={onLayout} style={{ flex: 1 }}>
+    {size && <Board width={size.width} height={size.height} />}
+  </View>
+)
+```
+
+- **`useSettledWindowDimensions()`** returns `{ width, height, fontScale, scale }`. On native it is
+  `useWindowDimensions` itself. On the web it reads `window.innerWidth` and `innerHeight` directly, follows every
+  `resize` event, and reads again two animation frames after mount. It reports `fontScale` 1 and `scale` as
+  `window.devicePixelRatio`.
+- **`useSettledLayout(options?)`** returns `{ ref, onLayout, size }`: put `ref` and `onLayout` on the container, and
+  `size` is `{ width, height }` once measured, `null` before. A layout with no width or no height is ignored, so
+  the last size stands while a screen is hidden. On the web, if no size has come two animation frames after mount,
+  it measures the element's own layout size (`offsetWidth` and `offsetHeight`), which a turned or scaled parent
+  doesn't change. The ref's type is `View`'s by default: `useSettledLayout<T>()` for another.
+- **A `resize` event goes with it.** On the web both also send the window a synthetic `resize` event at that
+  two-frame mark (`useSettledLayout` only when it had no size yet), because a `@shopify/react-native-skia` web
+  `<Canvas>` can have the right size and still never paint its first frame without one. For a view that holds no
+  canvas, turn it off with `useSettledLayout({ resizeEvent: false })`.
+
+Types: `SettledLayoutSize`, `UseSettledLayoutOptions`, `UseSettledLayoutResult`.
+
+## `useBackButton` - Android's back button
+
+```tsx
+import { useBackButton } from '@rific/core'
+
+// Back closes this dialog, and nothing behind it hears the press
+useBackButton(onDismiss, { active: visible })
+
+// Only sometimes: false leaves this press to whatever is behind
+useBackButton(() => {
+  if (!searching) return false
+  closeSearch()
+})
+```
+
+- It listens while the component is mounted and `active` (default `true`). The last one to start listening is asked
+  first, so a dialog hears back before the screen under it.
+- Returning `false` passes the press on. Returning anything else, or nothing, means it's been handled. This differs
+  from React Native's own `BackHandler`, where returning nothing passes it on.
+- The handler can be a new function every render: the latest is always the one called, and its place in the order
+  doesn't change.
+- A screen stays mounted under the one pushed over it. To listen only while it's in front, pass
+  `active: useIsFocused()` (from `expo-router`).
+- It does nothing on iOS, or on the web, where back is the browser's.
+
+Types: `BackButtonHandler`, `UseBackButtonOptions`.
+
+## Helpers
+
+| Export | Description |
+|--------|-------------|
+| `clamp(value, min, max)` | `value`, held between `min` and `max`. Runs in a worklet too. When `min` is over `max`, `max` wins. |
+| `commaString(value)` | A number with a comma at each thousand: `1234567.891` gives `'1,234,567.891'`. The same in every locale. |
+| `isRecord(value)` | Whether a value is an object whose fields can be read (`value is Record<string, unknown>`): not null, and not an array. For checking what comes back from storage or a server. |
+| `errorMiddleware` | Redux middleware that keeps any action carrying an `error` from the reducers. `dispatch` still returns the action. |
+
+```ts
+import { errorMiddleware } from '@rific/core'
+
+const store = configureStore({
+  middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(errorMiddleware),
+  reducer
+})
+```
+
+Redux Toolkit's rejected thunks carry an `error`, so with `errorMiddleware` in place no reducer sees them: a slice's
+`rejected` case never runs.
+
 ## `useWorkletCallback` - calling a component from a worklet without leaking it
 
 `runOnJS(fn)` / `scheduleOnRN(fn)` inside a worklet the component keeps (a Gesture in `useMemo`, a `useAnimatedReaction`, a scroll handler) makes react-native-worklets hold `fn` natively, and Hermes treats that as a GC root. When `fn` is one of the component's own callbacks, the component can never be collected. Register the callback and call only the module-level `callWorkletCallback` from the worklet:
@@ -264,10 +379,7 @@ npm install @rific/core
 ## Peer Dependencies
 
 - `react` (>=19.0.0)
-- `react-native` (>=0.76.0): not imported by anything in this package yet (every export here is
-  plain `react`), but declared up front to match every other `@rific`/`@tastic` foundation package,
-  since this is meant to grow into a home for other cross-cutting utilities the same way
-  `@tastic/core` did.
+- `react-native` (>=0.76.0): only `useSettledWindowDimensions` and `useBackButton` import it.
 - `expo-router` (>=57.0.0): optional (`peerDependenciesMeta.optional`). Only needed if you use
   `safeBack`, and even then this package never imports `expo-router` itself - you inject your own
   `router` via `configureNavigation({ router })`.

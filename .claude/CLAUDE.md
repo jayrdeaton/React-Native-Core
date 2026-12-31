@@ -4,11 +4,11 @@ This file provides guidance to Claude Code when working in this repository.
 
 # @rific/core
 
-Required foundation for `@rific/*` packages - a home for cross-cutting utilities every `@rific`-consuming
-app can use directly, the same dual role `@tastic/core` plays for `@tastic/*` game packages: other
-`@rific` packages can build on it internally, and apps import from it directly too.
+Shared utilities for `@rific` packages and the apps that use them. Other `@rific` packages build on it (8 of the
+other 16 on 2026-12-30), and apps import from it directly too. Anything an app that isn't a game would want goes here rather
+than in `@tastic/core`, which is for what games share.
 
-Five exports, each extracting one shape duplicated across the fleet:
+What's here, each one a shape duplicated across the fleet:
 
 - `createSettingsContext` - `feedback-press` (sound + haptics), `scroll-view`, and `auto-paper`'s
   `ThemeProvider` each independently hand-roll the same `{settings, set}` Context + `initialValue`/
@@ -36,6 +36,10 @@ Five exports, each extracting one shape duplicated across the fleet:
   copied a `keepAwake` settings field, the `keepAwake`/`onKeepAwakeChange` pair for `@tastic/hud`'s
   settings dialog, and an identical `expo-keep-awake` effect in `game.tsx`; Utility and Crumby each
   had their own drifted `KeepAwake` component. See "New export: Keep Awake" below.
+- The touch check and the size hooks (`useIsTouchPrimaryDevice`, `setTouchPrimaryDevice`, `useSettledLayout`,
+  `useSettledWindowDimensions`) - from `@tastic/core`. See "From `@tastic/core`" below.
+- Five helpers the apps each copied (`useBackButton`, `clamp`, `commaString`, `errorMiddleware`, `isRecord`). See "The
+  apps' helpers" below.
 
 Plus `OptionalModule<T>` (`= T | undefined`), naming (not implementing anything new for) the
 optional-peer-injection convention several packages already follow independently - a shared type to
@@ -68,8 +72,10 @@ Every consumer takes this from npm now (the pre-release yalc links are gone). By
 - Keep Awake: `@tastic/hud`'s settings dialog reads `useKeepAwakeSettings`/`useExpoKeepAwake`; the
   games and apps mount the Provider and call `useKeepAwake`.
 
-To try an unreleased change in one consumer, `npm pack` here and `npm install --no-save <tarball>`
-there. Never `yalc push`: it rewrites `package.json` in every registered project.
+To try an unreleased change in a consumer, use yalc, always (Jay, 2026-12-18), never a packed tarball or
+`npm link`: `yalc publish` here, `yalc add @rific/core` there, then `npm run build && yalc push` here after each
+change. `yalc push` reaches every project with the package added, so take it out (`yalc remove @rific/core`) once
+it's released.
 
 ## Release
 
@@ -99,6 +105,15 @@ src/
   keepAwake.tsx               - Keep Awake: settings context + slice, KeepAwakeProvider (injected
                                  expo-keep-awake in React Context), useKeepAwake
   canKeepAwake.ts             - canKeepAwake(): true on native, Screen Wake Lock present on web
+  touchPrimary.ts             - the native answer to "touch?", set by setTouchPrimaryDevice and followed by the hook
+  useIsTouchPrimaryDevice.ts  - native: that answer. useIsTouchPrimaryDevice.web.ts: the pointer and touch points
+  settledLayout.ts            - what the two useSettledLayout files share: the types and the size from onLayout
+  useSettledLayout.ts         - native: onLayout alone. useSettledLayout.web.ts: plus the measure two frames in
+  useSettledWindowDimensions.ts - native: useWindowDimensions. useSettledWindowDimensions.web.ts: the window itself
+  useBackButton.ts            - native: Android's back, through BackHandler. useBackButton.web.ts: nothing
+  clamp.ts, commaString.ts, errorMiddleware.ts, isRecord.ts - the helpers, one each
+  __mocks__/
+    react-native.ts           - useWindowDimensions and BackHandler, all that's imported from react-native at runtime
   __tests__/
     createSettingsContext.test.tsx
     createSettingsSlice.test.ts
@@ -106,6 +121,9 @@ src/
     safeBack.test.ts
     keepAwake.test.tsx
     canKeepAwake.test.ts      - node environment (no document), standing in for native
+    useIsTouchPrimaryDevice.test.ts, useSettledLayout.test.tsx, useSettledWindowDimensions.test.ts,
+    useBackButton.test.ts (native), and a .web.test of each
+    helpers.test.ts           - clamp, commaString, isRecord, and errorMiddleware in a real Redux store
 ```
 
 ### `createSettingsContext<T>(defaults)`
@@ -187,14 +205,18 @@ From `src/index.ts`:
 - `KeepAwakeProvider`, `useKeepAwake`, `useKeepAwakeSettings`, `useExpoKeepAwake`,
   `KeepAwakeSettingsContext`, `keepAwakeActions`, `keepAwakeReducer`, `defaultKeepAwakeSettings`;
   `KeepAwakeSettings`/`KeepAwakeProviderProps`/`ExpoKeepAwakeModule`/`UseKeepAwakeOptions` (types)
+- `useIsTouchPrimaryDevice`, `setTouchPrimaryDevice`
+- `useSettledLayout`, `useSettledWindowDimensions`; `SettledLayoutSize`/`UseSettledLayoutOptions`/
+  `UseSettledLayoutResult` (types)
+- `useBackButton`; `BackButtonHandler`/`UseBackButtonOptions` (types)
+- `clamp`, `commaString`, `errorMiddleware`, `isRecord`
+- `callWorkletCallback`, `useWorkletCallback`
 
 ## Peer Dependencies
 
 - `react` >=19.0.0
-- `react-native` >=0.76.0 - not actually imported by anything here yet (every export is plain
-  `react`). Declared anyway, matching `@tastic/core`'s own peers, since this package is meant to grow
-  the same way that one did - adding the peer now avoids a breaking peerDependencies bump the day a
-  future export actually needs it.
+- `react-native` >=0.76.0 - imported by `useSettledWindowDimensions.ts` (`useWindowDimensions`) and `useBackButton.ts`
+  (`BackHandler`). Everything else is plain `react` and types.
 - `expo-router` >=57.0.0 - declared `optional: true` in `peerDependenciesMeta`. `safeBack.ts` never
   actually imports it (only hand-mirrors 3 of its `router` methods as a local `SafeBackRouter` type),
   so this adds no real install requirement; it's here purely so a consumer's own tooling can see the
@@ -364,6 +386,48 @@ came out of checking it:
   (same tag). The cost: activation now starts a microtask after the effect, not inside it.
 - Not a breaking change for apps or hud. Released as 0.4.1 (2026-10-17); apps on `^0.4.0` pick it
   up with a normal update, and hud's devDependency moved to `^0.4.1` (peer floor unchanged).
+
+## From `@tastic/core`: the touch check and the size hooks (2026-12-30)
+
+From that day's audit of the `@rific` and `@tastic` packages (Jay: yes). `@rific/dialogs`' Settings page needs the touch
+check for its Keep Awake row, and `@rific/gestures` had its own version of `useSettledLayout` (`useOwnSize`); a `@rific`
+package can't depend on a `@tastic` one. `@tastic/core` drops its copies in the same round.
+
+- **Telling a Mac:** only native code can tell an iOS app on a Mac from an iPad. `@tastic/core`'s version was about to
+  read `@tastic/input`'s native module by name, which would point this package at a game one. So this package
+  holds the answer (`touchPrimary.ts`) and `@tastic/input` sets it as it loads (`setTouchPrimaryDevice(false)`). The hook
+  reads it through `useSyncExternalStore`, since a game's module can load after the first screen has drawn. Not
+  part of the web's hook, which has a real answer of its own.
+- **A thin desktop window is a computer** (Jay, 2026-11-07, "It should only be face to face if on mobile or web-mobile"):
+  no width is read. A coarse pointer stands in for touch points a phone emulator doesn't report (the Claude desktop
+  app's browser pane), and touch points for a device whose pointer is neither.
+- **One way to measure:** `useSettledLayout` measures `offsetWidth`/`offsetHeight`, as gestures' did, not
+  `getBoundingClientRect` as `@tastic/core`'s did: that gives a view inside a turned or scaled frame the turned box. It
+  also ignores a layout with no width or height, as gestures' did, so a hidden web screen (`display: none`, a 0x0
+  layout) keeps its last size.
+- **`resizeEvent` is on by default.** The games' Skia canvases need the synthetic `resize` (a canvas with the right size
+  can still never paint without one, confirmed by hand 2026-09-11), and forgetting to ask for it would bring back a
+  blank board. Gestures turns it off: its views hold no canvas.
+- **Platform files, and `dist`:** `react-native` and `browser` both point at `src/index.ts`, so Metro picks the `.web.ts`
+  files on the web. `dist` holds the native ones, so what loads that (Jest, and Expo's server render of a web page) gets
+  touch-primary and the plain window size.
+
+## The apps' helpers: `useBackButton`, `clamp`, `commaString`, `errorMiddleware`, `isRecord` (2026-12-30)
+
+From the 2026-12-24 review of the apps, which found them copied across eleven. Jay, 2026-12-27: they go here, not in a utils
+package, since every app has this one already. He confirmed the names on 2026-12-30.
+
+- **`useBackButton`** was an effect written by hand in five apps. `false` passes the press on and nothing means handled,
+  the other way round from `BackHandler`, since nearly every copy ended in `return true`. The handler is read from a ref:
+  copies that listened again for each new handler moved in front of whatever had opened after them. No focus of its own,
+  since that would need expo-router: a screen passes `active: useIsFocused()`. The web file exists because
+  react-native-web's `BackHandler` logs an error on every call.
+- **`clamp`** is `@tastic/core`'s, worklet and all, so `max` wins when `min` is over it. Crumby's popover has `min` win:
+  look at it before swapping that one.
+- **`commaString`**'s copies put commas in the decimals too (`1234.5678` gave `1,234.5,678`).
+- **`errorMiddleware`** is How Big?'s and Lumber's, which return the action. Crumby's gave `false` back. It's typed to
+  Redux's `Middleware` without importing it, so this package still depends on no Redux: `redux` is a dev dependency, for
+  the test that holds the two together.
 
 ## Code Style
 
